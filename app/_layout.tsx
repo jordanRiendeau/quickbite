@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import 'react-native-reanimated';
 
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { ToastProvider } from '@/components/toast';
 import { AppTheme } from '@/constants/theme';
 import { QuickBiteProvider } from '@/context/quickbite-context';
 
@@ -48,10 +49,12 @@ function RootLayoutNav() {
     <ErrorBoundary>
       <ThemeProvider value={AppTheme}>
         <QuickBiteProvider>
+         <ToastProvider>
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="modal" options={{ presentation: 'modal', headerShown: false }} />
         </Stack>
+         </ToastProvider>
       </QuickBiteProvider>
     </ThemeProvider>
     </ErrorBoundary>

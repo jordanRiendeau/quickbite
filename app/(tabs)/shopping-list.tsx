@@ -1,3 +1,4 @@
+import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
@@ -27,6 +28,7 @@ export default function ShoppingListScreen() {
   } = useQuickBite();
 
   const [manualItem, setManualItem] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const checkedCount = shoppingItems.filter((item) => item.checked).length;
 
@@ -87,8 +89,21 @@ export default function ShoppingListScreen() {
             <Pressable style={styles.clearButton} onPress={clearCheckedItems}>
               <Text style={styles.clearText}>Clear checked ({checkedCount})</Text>
             </Pressable>
-            <Pressable style={styles.clearAllButton} onPress={clearAllShoppingItems}>
-              <Text style={styles.clearAllText}>Clear all ({shoppingItems.length})</Text>
+            <Pressable
+              style={styles.clearAllButton}
+              disabled={shoppingItems.length === 0}
+              onPress={() => {
+                if (confirmClear) {
+                  clearAllShoppingItems();
+                  setConfirmClear(false);
+                } else {
+                  setConfirmClear(true);
+                  setTimeout(() => setConfirmClear(false), 3000);
+                }
+              }}>
+              <Text style={styles.clearAllText}>
+                {confirmClear ? 'Tap again to confirm' : `Clear all (${shoppingItems.length})`}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -134,9 +149,7 @@ export default function ShoppingListScreen() {
                             <View
                               style={[styles.checkbox, item.checked && styles.checkboxChecked]}
                             >
-                              {item.checked ? (
-                                <Text style={styles.checkmark}>x</Text>
-                              ) : null}
+                              {item.checked ? <FontAwesome name="check" size={12} color="#fff" /> : null}
                             </View>
                             <View style={styles.itemTextWrap}>
                               <Text
@@ -155,7 +168,7 @@ export default function ShoppingListScreen() {
                           style={styles.removeButton}
                           onPress={() => removeShoppingItem(item.id)}
                         >
-                          <Text style={styles.removeText}>Remove</Text>
+                          <FontAwesome name="trash-o" size={16} color={palette.tomatoDark} />
                         </Pressable>
                       </View>
                     ))}
@@ -178,9 +191,7 @@ export default function ShoppingListScreen() {
                         <View
                           style={[styles.checkbox, item.checked && styles.checkboxChecked]}
                         >
-                          {item.checked ? (
-                            <Text style={styles.checkmark}>x</Text>
-                          ) : null}
+                          {item.checked ? <FontAwesome name="check" size={12} color="#fff" /> : null}
                         </View>
                         <Text
                           style={[styles.itemText, item.checked && styles.itemTextChecked]}
@@ -193,7 +204,7 @@ export default function ShoppingListScreen() {
                         style={styles.removeButton}
                         onPress={() => removeShoppingItem(item.id)}
                       >
-                        <Text style={styles.removeText}>Remove</Text>
+                        <FontAwesome name="trash-o" size={16} color={palette.tomatoDark} />
                       </Pressable>
                     </View>
                   ))}
@@ -210,7 +221,7 @@ export default function ShoppingListScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFF7EE',
+    backgroundColor: palette.cream,
   },
   content: {
     padding: spacing.md,
@@ -394,7 +405,7 @@ const styles = StyleSheet.create({
   },
   checkboxChecked: {
     borderColor: palette.tomato,
-    backgroundColor: '#FFE4D8',
+    backgroundColor: palette.tomato,
   },
   checkmark: {
     color: palette.tomato,
@@ -422,8 +433,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   removeButton: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   removeText: {
     color: '#AD3D2D',

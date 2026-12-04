@@ -8,9 +8,26 @@ export const palette = {
   mint: '#9AD8B7',
   cocoa: '#422A21',
   cocoaFaded: '#8A6B60',
-  card: '#FFF9F2',
+  card: '#FFFFFF',
   line: '#F2CBB8',
+  tomatoDark: '#C94426',
+  tomatoSoft: '#FFE9E1',
+  sage: '#2F8F62',
+  sageSoft: '#E4F4EB',
+  sand: '#FFF3E6',
+  ink: '#2B1B15',
 };
+
+export const radius = { sm: 10, md: 14, lg: 20, pill: 999 };
+
+// Soft, warm elevation shared by cards (works on native and web).
+export const shadow = {
+  shadowColor: '#9A4A2E',
+  shadowOffset: { width: 0, height: 6 },
+  shadowOpacity: 0.1,
+  shadowRadius: 14,
+  elevation: 3,
+} as const;
 
 export const Colors = {
   light: {

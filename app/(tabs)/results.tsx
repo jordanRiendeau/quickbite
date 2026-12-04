@@ -1,8 +1,8 @@
+import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     FlatList,
     Pressable,
     SafeAreaView,
@@ -13,7 +13,8 @@ import {
 } from 'react-native';
 
 import { RecipeCard } from '@/components/RecipeCard';
-import { palette, spacing } from '@/constants/theme';
+import { useToast } from '@/components/toast';
+import { palette, shadow, spacing } from '@/constants/theme';
 import { useQuickBite } from '@/context/quickbite-context';
 import { sortRecipes } from '@/lib/ranking';
 import { searchByIngredients, searchByRecipeQuery } from '@/lib/recipe-api';
@@ -29,6 +30,7 @@ export default function ResultsScreen() {
     toggleSavedRecipe,
   } = useQuickBite();
 
+  const { showToast } = useToast();
   const query = (params.q ?? '').trim();
   const mode: SearchMode = params.mode === 'recipe' ? 'recipe' : 'ingredients';
 
@@ -41,6 +43,7 @@ export default function ResultsScreen() {
   const [correctedQuery, setCorrectedQuery] = useState<string | undefined>();
   const requestInFlightRef = useRef(false);
 
+  const [showFilters, setShowFilters] = useState(false);
   const [maxTime, setMaxTime] = useState<number | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty | 'Any'>('Any');
   const [sortBy, setSortBy] = useState<SortOption>('ingredient');
@@ -120,6 +123,17 @@ export default function ResultsScreen() {
     return next;
   }, [difficulty, items, maxTime, mode, sortBy]);
 
+  const activeFilterCount =
+    (maxTime !== null ? 1 : 0) +
+    (difficulty !== 'Any' ? 1 : 0) +
+    (sortBy !== (mode === 'ingredients' ? 'ingredient' : 'relevance') ? 1 : 0);
+
+  const resetFilters = () => {
+    setMaxTime(null);
+    setDifficulty('Any');
+    setSortBy(mode === 'ingredients' ? 'ingredient' : 'relevance');
+  };
+
   const handleLoadMore = () => {
     if (!loading && hasMore) {
       loadPage(page + 1, true);
@@ -145,7 +159,33 @@ export default function ResultsScreen() {
 
       {query ? (
         <View style={styles.filtersWrap}>
-          <Text style={styles.filtersTitle}>Filters & Relevance</Text>
+          <View style={styles.filterHeader}>
+            <Pressable
+              style={styles.filterToggle}
+              onPress={() => setShowFilters((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle filters">
+              <FontAwesome name="sliders" size={15} color={palette.cocoa} />
+              <Text style={styles.filterToggleText}>Filters</Text>
+              {activeFilterCount > 0 ? (
+                <View style={styles.filterBadge}>
+                  <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+                </View>
+              ) : null}
+              <FontAwesome name={showFilters ? 'chevron-up' : 'chevron-down'} size={11} color={palette.cocoaFaded} />
+            </Pressable>
+            {activeFilterCount > 0 ? (
+              <Pressable onPress={resetFilters} accessibilityRole="button">
+                <Text style={styles.resetText}>Reset</Text>
+              </Pressable>
+            ) : null}
+            {!initialLoading && !error ? (
+              <Text style={styles.countText}>
+                {filtered.length} {filtered.length === 1 ? 'recipe' : 'recipes'}
+              </Text>
+            ) : null}
+          </View>
+          {showFilters ? (<>
           <View style={styles.filterGroup}>
             <Text style={styles.filterGroupTitle}>Time</Text>
             <ScrollView
@@ -217,6 +257,7 @@ export default function ResultsScreen() {
               />
             </ScrollView>
           </View>
+          </>) : null}
         </View>
       ) : null}
 
@@ -245,19 +286,30 @@ export default function ResultsScreen() {
 
                   // Recipe-level action: add every ingredient for this recipe in one tap.
                   addItemsToShoppingList(item.ingredients, item.id, item.title, item.image);
-                  Alert.alert('Shopping list updated', 'All ingredients added to list.');
+                  showToast(`Added ${item.ingredients.length} ingredients to your list`);
                 }}
                 ingredientsAdded={ingredientsAdded}
                 onToggleSave={() => toggleSavedRecipe(item)}
                 isSaved={isRecipeSaved(item.id)}
+                showMatch={mode === 'ingredients'}
               />
             );
           }}
           ListEmptyComponent={
             error ? null : (
-              <Text style={styles.emptyText}>
-                No recipes found. Try different ingredients or a broader recipe name.
-              </Text>
+              <View style={styles.emptyWrap}>
+                <Text style={styles.emptyTitle}>No recipes found</Text>
+                <Text style={styles.emptyText}>
+                  {items.length > 0 && activeFilterCount > 0
+                    ? 'Your filters are hiding every result.'
+                    : 'Try different ingredients or a broader recipe name.'}
+                </Text>
+                {items.length > 0 && activeFilterCount > 0 ? (
+                  <Pressable style={styles.loadMoreButton} onPress={resetFilters}>
+                    <Text style={styles.loadMoreText}>Reset filters</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             )
           }
           ListFooterComponent={
@@ -265,7 +317,7 @@ export default function ResultsScreen() {
               <View style={styles.footerLoading}>
                 <ActivityIndicator color={palette.tomato} />
               </View>
-            ) : hasMore ? (
+            ) : hasMore && items.length > 0 && !error ? (
               <View style={styles.footerLoadMoreWrap}>
                 <Pressable style={styles.loadMoreButton} onPress={handleLoadMore}>
                   <Text style={styles.loadMoreText}>Load More</Text>
@@ -310,7 +362,7 @@ function SmallPill({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFF6EC',
+    backgroundColor: palette.cream,
   },
   header: {
     flexDirection: 'row',
@@ -339,10 +391,9 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.md,
     borderRadius: 18,
     backgroundColor: palette.card,
-    borderWidth: 1,
-    borderColor: '#F2D5C7',
     padding: spacing.md,
     gap: 4,
+    ...shadow,
   },
   queryLabel: {
     color: palette.cocoaFaded,
@@ -366,11 +417,32 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     gap: 10,
   },
-  filtersTitle: {
-    color: palette.cocoa,
-    fontSize: 15,
-    fontWeight: '900',
+  filterHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  filterToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: palette.card,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    ...shadow,
   },
+  filterToggleText: { color: palette.cocoa, fontSize: 14, fontWeight: '800' },
+  filterBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: palette.tomato,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterBadgeText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  resetText: { color: palette.tomato, fontSize: 13, fontWeight: '800' },
+  countText: { marginLeft: 'auto', color: palette.cocoaFaded, fontSize: 13, fontWeight: '700' },
+  emptyWrap: { alignItems: 'center', gap: 8, paddingTop: spacing.xl },
+  emptyTitle: { color: palette.ink, fontSize: 18, fontWeight: '900' },
   filterGroup: {
     gap: 6,
   },
@@ -389,8 +461,8 @@ const styles = StyleSheet.create({
   pill: {
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#E4C7B8',
-    backgroundColor: '#FFF4EB',
+    borderColor: palette.apricot,
+    backgroundColor: palette.card,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
@@ -421,7 +493,6 @@ const styles = StyleSheet.create({
   emptyText: {
     color: palette.cocoaFaded,
     textAlign: 'center',
-    marginTop: spacing.xl,
     fontSize: 14,
     lineHeight: 20,
   },
