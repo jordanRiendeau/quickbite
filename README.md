@@ -47,7 +47,7 @@ npm run ios
 
 The app works without an API key because it falls back to TheMealDB.
 
-If you want Spoonacular data, create a `.env` file:
+If you want Spoonacular data locally, create a `.env` file (the key is exposed to the client, so for deployed builds use the proxy: set `SPOONACULAR_API_KEY` on Vercel and `EXPO_PUBLIC_USE_SPOONACULAR_PROXY=true`):
 ```
 EXPO_PUBLIC_SPOONACULAR_API_KEY=your_api_key_here
 ```

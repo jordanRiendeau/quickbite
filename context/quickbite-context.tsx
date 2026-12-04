@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createDebounce } from '@/lib/debounce';
@@ -136,6 +137,35 @@ export function QuickBiteProvider({ children }: { children: React.ReactNode }) {
 
     debouncedSave(lastStateRef.current);
   }, [accounts, activeAccountId, loading, savedByAccount, shoppingByAccount, debouncedSave]);
+
+  // Flush pending writes when the app is backgrounded, the tab is hidden/closed, or we unmount,
+  // so changes made in the last second are never lost.
+  useEffect(() => {
+    const flush = () => {
+      debouncedSave.flush();
+    };
+
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        flush();
+      }
+    });
+
+    const hasWindow = Platform.OS === 'web' && typeof window !== 'undefined';
+    if (hasWindow) {
+      window.addEventListener('pagehide', flush);
+      window.addEventListener('beforeunload', flush);
+    }
+
+    return () => {
+      appStateSub.remove();
+      if (hasWindow) {
+        window.removeEventListener('pagehide', flush);
+        window.removeEventListener('beforeunload', flush);
+      }
+      flush();
+    };
+  }, [debouncedSave]);
 
   const activeAccount = useMemo(() => {
     return accounts.find((account) => account.id === activeAccountId) ?? guestAccount;

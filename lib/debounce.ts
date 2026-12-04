@@ -10,7 +10,7 @@ export function createDebounce<Args extends unknown[]>(
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   let pendingArgs: Args | null = null;
 
-  return function debounced(...args: Args) {
+  function debounced(...args: Args) {
     pendingArgs = args;
 
     if (timeoutId) {
@@ -18,13 +18,29 @@ export function createDebounce<Args extends unknown[]>(
     }
 
     timeoutId = setTimeout(() => {
-      if (pendingArgs) {
-        fn(...pendingArgs);
-      }
       timeoutId = null;
+      const toRun = pendingArgs;
       pendingArgs = null;
+      if (toRun) {
+        fn(...toRun);
+      }
     }, delayMs);
+  }
+
+  /** Run any pending call right now (e.g. when the app is backgrounded or closed). */
+  debounced.flush = () => {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+    const toRun = pendingArgs;
+    pendingArgs = null;
+    if (toRun) {
+      return fn(...toRun);
+    }
   };
+
+  return debounced;
 }
 
 /**

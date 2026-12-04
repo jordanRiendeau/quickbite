@@ -1,5 +1,6 @@
 import { errorLogger } from '@/lib/error-logger';
 import { computeDifficulty, pickCorrectedQuery } from '@/lib/ranking';
+import { cacheRecipes, getCachedRecipe } from '@/lib/recipe-cache';
 import { retryWithBackoff } from '@/lib/retry';
 import {
   validateMealDBResponse,
@@ -20,7 +21,17 @@ function paginate(recipes: Recipe[], page: number): RecipeSearchPage {
   };
 }
 
+// Production: set EXPO_PUBLIC_USE_SPOONACULAR_PROXY=true (and EXPO_PUBLIC_API_BASE_URL on native)
+// so requests go through /api/spoonacular and the key stays server-side.
+// Local dev only: EXPO_PUBLIC_SPOONACULAR_API_KEY still works but is exposed to the client.
+function useProxy(): boolean {
+  return process.env.EXPO_PUBLIC_USE_SPOONACULAR_PROXY === 'true';
+}
+
 function getApiKey(): string | undefined {
+  if (useProxy()) {
+    return 'proxy';
+  }
   return process.env.EXPO_PUBLIC_SPOONACULAR_API_KEY?.trim();
 }
 
@@ -181,9 +192,18 @@ async function fetchSpoonacularJson(
   Object.entries(searchParams).forEach(([k, v]) => {
     params.set(k, String(v));
   });
-  params.set('apiKey', key);
 
-  const response = await fetch(`${SPOONACULAR_BASE}${path}?${params.toString()}`);
+  let url: string;
+  if (useProxy()) {
+    params.set('path', path);
+    const base = (process.env.EXPO_PUBLIC_API_BASE_URL ?? '').replace(/\/$/, '');
+    url = `${base}/api/spoonacular?${params.toString()}`;
+  } else {
+    params.set('apiKey', key);
+    url = `${SPOONACULAR_BASE}${path}?${params.toString()}`;
+  }
+
+  const response = await fetch(url);
 
   if (!response.ok) {
     throw new Error(`SPOONACULAR_${response.status}`);
@@ -213,59 +233,90 @@ async function fetchWithRetry(path: string, searchParams: Record<string, string 
 }
 
 /**
- * Search TheMealDB by ingredient (free fallback)
+ * Fetch the list of meals containing one ingredient (TheMealDB filter endpoint).
  */
-async function searchMealDBByIngredient(ingredient: string, page: number): Promise<RecipeSearchPage> {
+async function fetchMealDBIdsByIngredient(ingredient: string): Promise<{ id: string; title: string; image: string }[]> {
+  const response = await fetch(
+    `${MEALDB_BASE}/filter.php?i=${encodeURIComponent(ingredient.trim().replace(/\s+/g, '_'))}`,
+  );
+  if (!response.ok) throw new Error(`MEALDB_${response.status}`);
+
+  const data = await response.json();
+
   try {
-    const response = await fetch(`${MEALDB_BASE}/filter.php?i=${encodeURIComponent(ingredient)}`);
-    if (!response.ok) throw new Error(`MEALDB_${response.status}`);
+    validateMealDBResponse(data);
+  } catch (validationError) {
+    errorLogger.captureValidationError('mealdb', validationError as Error, data);
+  }
 
-    const data = await response.json();
+  const meals = Array.isArray(data.meals) ? data.meals : [];
+  return meals.map((meal: any) => ({ id: meal.idMeal, title: meal.strMeal, image: meal.strMealThumb }));
+}
 
-    // Validate response structure
-    try {
-      validateMealDBResponse(data);
-    } catch (validationError) {
-      errorLogger.captureValidationError('mealdb', validationError as Error, data);
-      // Continue anyway
-    }
+/**
+ * Search TheMealDB by ingredients (free fallback).
+ * The free API only filters by one ingredient at a time, so we query each ingredient,
+ * then rank meals by how many of the requested ingredients they contain. Details are only
+ * fetched for the page being shown, not for every match.
+ */
+async function searchMealDBByIngredient(ingredients: string[], page: number): Promise<RecipeSearchPage> {
+  try {
+    const lists = await Promise.all(ingredients.map(fetchMealDBIdsByIngredient));
 
-    const meals = Array.isArray(data.meals) ? data.meals : [];
+    const counts = new Map<string, { count: number; title: string; image: string }>();
+    lists.forEach((list) => {
+      list.forEach((meal) => {
+        const entry = counts.get(meal.id);
+        if (entry) {
+          entry.count += 1;
+        } else {
+          counts.set(meal.id, { count: 1, title: meal.title, image: meal.image });
+        }
+      });
+    });
+
+    const total = ingredients.length;
+    const ranked = Array.from(counts.entries()).sort((a, b) => b[1].count - a[1].count);
+
+    const start = page * PAGE_SIZE;
+    const slice = ranked.slice(start, start + PAGE_SIZE);
 
     const recipes = await Promise.all(
-      meals.map(async (meal: any) => {
-        const details = await fetchMealDBById(parseInt(meal.idMeal, 10));
+      slice.map(async ([id, info]) => {
+        const matchScore = info.count / total;
+        const details = await fetchMealDBById(parseInt(id, 10));
 
         if (details) {
           return {
             ...details,
-            ingredientMatchScore: 1,
-            usedIngredientCount: details.ingredients.length,
-            missedIngredientCount: 0,
+            ingredientMatchScore: matchScore,
+            usedIngredientCount: info.count,
+            missedIngredientCount: Math.max(details.ingredients.length - info.count, 0),
           };
         }
 
         return {
-          id: parseInt(meal.idMeal, 10),
-          title: meal.strMeal,
-          image: meal.strMealThumb,
+          id: parseInt(id, 10),
+          title: info.title,
+          image: info.image,
           readyInMinutes: 30,
           difficulty: 'Medium',
           cuisine: undefined,
           nutrition: estimateNutrition(1, 1),
-          ingredients: [ingredient],
+          ingredients: [],
           steps: [],
-          ingredientMatchScore: 1,
-          usedIngredientCount: 1,
+          ingredientMatchScore: matchScore,
+          usedIngredientCount: info.count,
           missedIngredientCount: 0,
-        };
+        } as Recipe;
       }),
     );
 
-    return paginate(recipes, page);
+    return { recipes, hasMore: start + PAGE_SIZE < ranked.length };
   } catch (error) {
     errorLogger.captureAPIError('mealdb', error as Error, 1);
-    return { recipes: [], hasMore: false };
+    // Surface the failure so the UI can show an error state instead of "no results".
+    throw error;
   }
 }
 
@@ -293,7 +344,8 @@ async function searchMealDBByName(query: string, page: number): Promise<RecipeSe
     return paginate(recipes, page);
   } catch (error) {
     errorLogger.captureAPIError('mealdb', error as Error, 1);
-    return { recipes: [], hasMore: false };
+    // Surface the failure so the UI can show an error state instead of "no results".
+    throw error;
   }
 }
 
@@ -325,7 +377,7 @@ async function fetchMealDBById(id: number): Promise<Recipe | null> {
   }
 }
 
-export async function searchByIngredients(
+async function searchByIngredientsUncached(
   rawIngredients: string,
   page: number,
 ): Promise<RecipeSearchPage> {
@@ -338,8 +390,7 @@ export async function searchByIngredients(
       return { recipes: [], hasMore: false };
     }
 
-    // Search by first ingredient for best results
-    return searchMealDBByIngredient(ingredients[0], page);
+    return searchMealDBByIngredient(ingredients, page);
   }
 
   const ingredients = parseIngredients(rawIngredients);
@@ -395,12 +446,11 @@ export async function searchByIngredients(
     errorLogger.captureAPIError('spoonacular', error as Error, 3);
     console.warn('[Spoonacular] Ingredient search failed, falling back to TheMealDB:', error);
     // Fallback to TheMealDB
-    const firstIngredient = ingredients[0];
-    return searchMealDBByIngredient(firstIngredient, page);
+    return searchMealDBByIngredient(ingredients, page);
   }
 }
 
-export async function searchByRecipeQuery(rawQuery: string, page: number): Promise<RecipeSearchPage> {
+async function searchByRecipeQueryUncached(rawQuery: string, page: number): Promise<RecipeSearchPage> {
   const key = getApiKey();
 
   // No API key: use TheMealDB (100% free, no rate limits)
@@ -463,7 +513,7 @@ export async function searchByRecipeQuery(rawQuery: string, page: number): Promi
   }
 }
 
-export async function fetchRecipeById(id: number): Promise<Recipe | null> {
+async function fetchRecipeByIdUncached(id: number): Promise<Recipe | null> {
   const key = getApiKey();
 
   // No API key: use TheMealDB
@@ -482,6 +532,35 @@ export async function fetchRecipeById(id: number): Promise<Recipe | null> {
     // Fallback to TheMealDB
     return fetchMealDBById(id);
   }
+}
+
+export async function searchByIngredients(rawIngredients: string, page: number): Promise<RecipeSearchPage> {
+  const result = await searchByIngredientsUncached(rawIngredients, page);
+  void cacheRecipes(result.recipes);
+  return result;
+}
+
+export async function searchByRecipeQuery(rawQuery: string, page: number): Promise<RecipeSearchPage> {
+  const result = await searchByRecipeQueryUncached(rawQuery, page);
+  void cacheRecipes(result.recipes);
+  return result;
+}
+
+/** Fetch a recipe; falls back to the offline cache when the network fails. */
+export async function fetchRecipeById(id: number): Promise<Recipe | null> {
+  let recipe: Recipe | null = null;
+  try {
+    recipe = await fetchRecipeByIdUncached(id);
+  } catch {
+    recipe = null;
+  }
+
+  if (recipe) {
+    void cacheRecipes([recipe]);
+    return recipe;
+  }
+
+  return getCachedRecipe(id);
 }
 
 export const __testables = {

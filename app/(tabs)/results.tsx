@@ -77,9 +77,7 @@ export default function ResultsScreen() {
         setHasMore(response.hasMore);
         setPage(nextPage);
       } catch {
-        setError(
-          'We could not load recipes. Add EXPO_PUBLIC_SPOONACULAR_API_KEY for live data or try again.',
-        );
+        setError('We could not load recipes. Check your connection and try again.');
       } finally {
         requestInFlightRef.current = false;
         setLoading(false);
@@ -109,17 +107,15 @@ export default function ResultsScreen() {
   const filtered = useMemo(() => {
     let next = [...items];
 
-    if (mode === 'ingredients') {
-      if (maxTime !== null) {
-        next = next.filter((item) => item.readyInMinutes <= maxTime);
-      }
-
-      if (difficulty !== 'Any') {
-        next = next.filter((item) => item.difficulty === difficulty);
-      }
-
-      next = sortRecipes(next, sortBy);
+    if (maxTime !== null) {
+      next = next.filter((item) => item.readyInMinutes <= maxTime);
     }
+
+    if (difficulty !== 'Any') {
+      next = next.filter((item) => item.difficulty === difficulty);
+    }
+
+    next = sortRecipes(next, sortBy);
 
     return next;
   }, [difficulty, items, maxTime, mode, sortBy]);
@@ -147,7 +143,7 @@ export default function ResultsScreen() {
         ) : null}
       </View>
 
-      {mode === 'ingredients' ? (
+      {query ? (
         <View style={styles.filtersWrap}>
           <Text style={styles.filtersTitle}>Filters & Relevance</Text>
           <View style={styles.filterGroup}>
@@ -206,8 +202,8 @@ export default function ResultsScreen() {
             >
               <SmallPill
                 label="Best match"
-                active={sortBy === 'ingredient'}
-                onPress={() => setSortBy('ingredient')}
+                active={sortBy === (mode === 'ingredients' ? 'ingredient' : 'relevance')}
+                onPress={() => setSortBy(mode === 'ingredients' ? 'ingredient' : 'relevance')}
               />
               <SmallPill
                 label="Fastest"
@@ -258,9 +254,11 @@ export default function ResultsScreen() {
             );
           }}
           ListEmptyComponent={
-            <Text style={styles.emptyText}>
-              No recipes found. Try different ingredients or a broader recipe name.
-            </Text>
+            error ? null : (
+              <Text style={styles.emptyText}>
+                No recipes found. Try different ingredients or a broader recipe name.
+              </Text>
+            )
           }
           ListFooterComponent={
             loading ? (
@@ -278,7 +276,17 @@ export default function ResultsScreen() {
         />
       )}
 
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {error ? (
+        <View>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable
+            style={styles.loadMoreButton}
+            onPress={() => loadPage(items.length === 0 ? 0 : page + 1, items.length > 0)}
+          >
+            <Text style={styles.loadMoreText}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
