@@ -18,6 +18,7 @@ import { palette, shadow, spacing } from '@/constants/theme';
 import { useQuickBite } from '@/context/quickbite-context';
 import { sortRecipes } from '@/lib/ranking';
 import { searchByIngredients, searchByRecipeQuery } from '@/lib/recipe-api';
+import { recipeHref } from '@/lib/routes';
 import type { Difficulty, Recipe, SearchMode, SortOption } from '@/types/recipe';
 
 export default function ResultsScreen() {
@@ -41,7 +42,9 @@ export default function ResultsScreen() {
   const [initialLoading, setInitialLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [correctedQuery, setCorrectedQuery] = useState<string | undefined>();
-  const requestInFlightRef = useRef(false);
+  // Each request gets an id; responses for anything but the latest request are dropped, so a slow
+  // answer for an old search can never overwrite the results of a newer one.
+  const latestRequestRef = useRef(0);
 
   const [showFilters, setShowFilters] = useState(false);
   const [maxTime, setMaxTime] = useState<number | null>(null);
@@ -50,11 +53,11 @@ export default function ResultsScreen() {
 
   const loadPage = useCallback(
     async (nextPage: number, append: boolean) => {
-      if (!query || requestInFlightRef.current) {
+      if (!query) {
         return;
       }
 
-      requestInFlightRef.current = true;
+      const requestId = ++latestRequestRef.current;
 
       try {
         setLoading(true);
@@ -64,6 +67,10 @@ export default function ResultsScreen() {
           mode === 'ingredients'
             ? await searchByIngredients(query, nextPage)
             : await searchByRecipeQuery(query, nextPage);
+
+        if (requestId !== latestRequestRef.current) {
+          return;
+        }
 
         setCorrectedQuery(response.correctedQuery);
 
@@ -80,11 +87,14 @@ export default function ResultsScreen() {
         setHasMore(response.hasMore);
         setPage(nextPage);
       } catch {
-        setError('We could not load recipes. Check your connection and try again.');
+        if (requestId === latestRequestRef.current) {
+          setError('Recipes did not load. Check your connection and try again.');
+        }
       } finally {
-        requestInFlightRef.current = false;
-        setLoading(false);
-        setInitialLoading(false);
+        if (requestId === latestRequestRef.current) {
+          setLoading(false);
+          setInitialLoading(false);
+        }
       }
     },
     [mode, query],
@@ -99,6 +109,7 @@ export default function ResultsScreen() {
     setDifficulty('Any');
     setMaxTime(null);
     setCorrectedQuery(undefined);
+    setError(null);
 
     if (query) {
       loadPage(0, false);
@@ -121,7 +132,7 @@ export default function ResultsScreen() {
     next = sortRecipes(next, sortBy);
 
     return next;
-  }, [difficulty, items, maxTime, mode, sortBy]);
+  }, [difficulty, items, maxTime, sortBy]);
 
   const activeFilterCount =
     (maxTime !== null ? 1 : 0) +
@@ -277,7 +288,7 @@ export default function ResultsScreen() {
             return (
               <RecipeCard
                 recipe={item}
-                onOpen={() => router.push(`/recipe/${item.id}`)}
+                onOpen={() => router.push(recipeHref(item.id, item.source))}
                 onToggleIngredients={() => {
                   if (ingredientsAdded) {
                     removeRecipeIngredients(item.id, item.ingredients);
@@ -285,7 +296,7 @@ export default function ResultsScreen() {
                   }
 
                   // Recipe-level action: add every ingredient for this recipe in one tap.
-                  addItemsToShoppingList(item.ingredients, item.id, item.title, item.image);
+                  addItemsToShoppingList(item.ingredients, item);
                   showToast(`Added ${item.ingredients.length} ingredients to your list`);
                 }}
                 ingredientsAdded={ingredientsAdded}

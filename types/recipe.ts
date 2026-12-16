@@ -2,6 +2,8 @@ export type SearchMode = 'ingredients' | 'recipe';
 
 export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 
+export type RecipeSource = 'spoonacular' | 'mealdb';
+
 export type SortOption = 'ingredient' | 'time' | 'difficulty' | 'relevance';
 
 export type IngredientFilters = {
@@ -24,6 +26,8 @@ export type Recipe = {
   ingredientMatchScore: number;
   usedIngredientCount: number;
   missedIngredientCount: number;
+  /** Which API the recipe came from; ids are only unique within one source. */
+  source?: RecipeSource;
 };
 
 export type NutritionFacts = {
@@ -36,7 +40,7 @@ export type NutritionFacts = {
 
 export type SavedRecipe = Pick<
   Recipe,
-  'id' | 'title' | 'image' | 'readyInMinutes' | 'difficulty' | 'ingredients'
+  'id' | 'title' | 'image' | 'readyInMinutes' | 'difficulty' | 'ingredients' | 'source'
 >;
 
 export type RecipeSearchPage = {
@@ -53,6 +57,7 @@ export type ShoppingItem = {
   recipeId?: number;
   recipeName?: string;
   recipeImage?: string;
+  recipeSource?: RecipeSource;
 };
 
 export type UserAccount = {

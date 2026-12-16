@@ -4,7 +4,11 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 
 import { createDebounce } from '@/lib/debounce';
 import { errorLogger } from '@/lib/error-logger';
-import type { Recipe, SavedRecipe, ShoppingItem, UserAccount } from '@/types/recipe';
+import { mergeShoppingItems, normalizeIngredientName } from '@/lib/shopping';
+import type { Recipe, RecipeSource, SavedRecipe, ShoppingItem, UserAccount } from '@/types/recipe';
+
+/** The recipe a batch of shopping-list items came from. */
+export type ShoppingRecipeRef = Pick<Recipe, 'id' | 'title' | 'image'> & { source?: RecipeSource };
 
 type ShoppingMap = Record<string, ShoppingItem[]>;
 type SavedRecipeMap = Record<string, SavedRecipe[]>;
@@ -18,7 +22,7 @@ type QuickBiteContextValue = {
   loading: boolean;
   createAccount: (displayName: string) => void;
   switchAccount: (accountId: string) => void;
-  addItemsToShoppingList: (items: string[], recipeId?: number, recipeName?: string, recipeImage?: string) => void;
+  addItemsToShoppingList: (items: string[], recipe?: ShoppingRecipeRef) => void;
   toggleShoppingItem: (itemId: string) => void;
   removeShoppingItem: (itemId: string) => void;
   clearCheckedItems: () => void;
@@ -42,8 +46,16 @@ const guestAccount: UserAccount = {
 
 const QuickBiteContext = createContext<QuickBiteContextValue | null>(null);
 
-function normalizeIngredientName(ingredient: string) {
-  return ingredient.trim().toLowerCase();
+function toSavedRecipe(recipe: Recipe): SavedRecipe {
+  return {
+    id: recipe.id,
+    title: recipe.title,
+    image: recipe.image,
+    readyInMinutes: recipe.readyInMinutes,
+    difficulty: recipe.difficulty,
+    ingredients: recipe.ingredients,
+    source: recipe.source,
+  };
 }
 
 export function QuickBiteProvider({ children }: { children: React.ReactNode }) {
@@ -208,33 +220,20 @@ export function QuickBiteProvider({ children }: { children: React.ReactNode }) {
 
         setActiveAccountId(accountId);
       },
-      addItemsToShoppingList: (items: string[], recipeId?: number, recipeName?: string, recipeImage?: string) => {
-        const normalized = items.map((item) => item.trim()).filter(Boolean);
-
-        if (normalized.length === 0) {
-          return;
-        }
+      addItemsToShoppingList: (items: string[], recipe?: ShoppingRecipeRef) => {
+        const origin = recipe
+          ? {
+              recipeId: recipe.id,
+              recipeName: recipe.title,
+              recipeImage: recipe.image,
+              recipeSource: recipe.source,
+            }
+          : {};
 
         setShoppingByAccount((current) => {
           const existing = current[activeAccount.id] ?? [];
-          const existingSet = new Set(existing.map((item) => item.name.toLowerCase()));
-
-          const additions = normalized
-            .filter((item) => !existingSet.has(item.toLowerCase()))
-            .map((item) => ({
-              id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}-${item}`,
-              name: item,
-              checked: false,
-              createdAt: Date.now(),
-              recipeId,
-              recipeName,
-              recipeImage,
-            }));
-
-          return {
-            ...current,
-            [activeAccount.id]: [...existing, ...additions],
-          };
+          const next = mergeShoppingItems(existing, items, origin);
+          return next === existing ? current : { ...current, [activeAccount.id]: next };
         });
       },
       toggleShoppingItem: (itemId: string) => {
@@ -314,18 +313,9 @@ export function QuickBiteProvider({ children }: { children: React.ReactNode }) {
             return current;
           }
 
-          const nextSaved: SavedRecipe = {
-            id: recipe.id,
-            title: recipe.title,
-            image: recipe.image,
-            readyInMinutes: recipe.readyInMinutes,
-            difficulty: recipe.difficulty,
-            ingredients: recipe.ingredients,
-          };
-
           return {
             ...current,
-            [activeAccount.id]: [nextSaved, ...existing],
+            [activeAccount.id]: [toSavedRecipe(recipe), ...existing],
           };
         });
       },
@@ -350,18 +340,9 @@ export function QuickBiteProvider({ children }: { children: React.ReactNode }) {
             };
           }
 
-          const nextSaved: SavedRecipe = {
-            id: recipe.id,
-            title: recipe.title,
-            image: recipe.image,
-            readyInMinutes: recipe.readyInMinutes,
-            difficulty: recipe.difficulty,
-            ingredients: recipe.ingredients,
-          };
-
           return {
             ...current,
-            [activeAccount.id]: [nextSaved, ...existing],
+            [activeAccount.id]: [toSavedRecipe(recipe), ...existing],
           };
         });
       },

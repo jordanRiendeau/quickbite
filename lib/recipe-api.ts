@@ -1,12 +1,14 @@
 import { errorLogger } from '@/lib/error-logger';
+import { splitInstructions } from '@/lib/instructions';
 import { computeDifficulty, pickCorrectedQuery } from '@/lib/ranking';
 import { cacheRecipes, getCachedRecipe } from '@/lib/recipe-cache';
 import { retryWithBackoff } from '@/lib/retry';
 import {
   validateMealDBResponse,
-  validateSpoonacularResponse
+  validateSpoonacularRecipe,
+  validateSpoonacularResponse,
 } from '@/lib/validation';
-import type { NutritionFacts, Recipe, RecipeSearchPage } from '@/types/recipe';
+import type { NutritionFacts, Recipe, RecipeSearchPage, RecipeSource } from '@/types/recipe';
 
 const SPOONACULAR_BASE = 'https://api.spoonacular.com/recipes';
 const MEALDB_BASE = 'https://www.themealdb.com/api/json/v1/1';
@@ -133,6 +135,7 @@ function mapSpoonacularRecipe(payload: any): Recipe {
     ingredientMatchScore: usedCount / denominator,
     usedIngredientCount: usedCount,
     missedIngredientCount: missedCount,
+    source: 'spoonacular',
   };
 }
 
@@ -151,13 +154,7 @@ function mapMealToRecipe(meal: any): Recipe {
     }
   }
 
-  // Extract steps from instructions (split by periods)
-  const steps = meal.strInstructions
-    ? meal.strInstructions
-        .split('.')
-        .map((step: string) => step.trim())
-        .filter(Boolean)
-    : [];
+  const steps = splitInstructions(meal.strInstructions);
 
   const readyInMinutes = estimateReadyInMinutes(ingredients.length, steps.length);
 
@@ -175,13 +172,14 @@ function mapMealToRecipe(meal: any): Recipe {
     ingredientMatchScore: 1,
     usedIngredientCount: ingredients.length,
     missedIngredientCount: 0,
+    source: 'mealdb',
   };
 }
 
-async function fetchSpoonacularJson(
-  path: string,
-  searchParams: Record<string, string | number | boolean>,
-) {
+type Validator = (data: unknown) => unknown;
+type SearchParams = Record<string, string | number | boolean>;
+
+async function fetchSpoonacularJson(path: string, searchParams: SearchParams, validate?: Validator) {
   const key = getApiKey();
 
   if (!key) {
@@ -211,18 +209,21 @@ async function fetchSpoonacularJson(
 
   const data = await response.json();
 
-  // Validate response structure before returning
-  try {
-    return validateSpoonacularResponse(data);
-  } catch (validationError) {
-    errorLogger.captureValidationError('spoonacular', validationError as Error, data);
-    // Return data anyway; mappers will handle invalid fields gracefully
-    return data;
+  // Each endpoint has its own shape, so validation is per call. Invalid data is logged and still
+  // returned; the mappers handle missing fields gracefully.
+  if (validate) {
+    try {
+      validate(data);
+    } catch (validationError) {
+      errorLogger.captureValidationError('spoonacular', validationError as Error, data);
+    }
   }
+
+  return data;
 }
 
-async function fetchWithRetry(path: string, searchParams: Record<string, string | number | boolean>) {
-  return retryWithBackoff(() => fetchSpoonacularJson(path, searchParams), {
+async function fetchWithRetry(path: string, searchParams: SearchParams, validate?: Validator) {
+  return retryWithBackoff(() => fetchSpoonacularJson(path, searchParams, validate), {
     maxAttempts: 3,
     baseDelay: 500,
     maxDelay: 5000,
@@ -308,6 +309,7 @@ async function searchMealDBByIngredient(ingredients: string[], page: number): Pr
           ingredientMatchScore: matchScore,
           usedIngredientCount: info.count,
           missedIngredientCount: 0,
+          source: 'mealdb',
         } as Recipe;
       }),
     );
@@ -410,7 +412,7 @@ async function searchByIngredientsUncached(
       fillIngredients: true,
       sort: 'max-used-ingredients',
       sortDirection: 'desc',
-    });
+    }, validateSpoonacularResponse);
 
     const rows = Array.isArray(searchResponse.results) ? searchResponse.results : [];
     const totalResults =
@@ -489,7 +491,7 @@ async function searchByRecipeQueryUncached(rawQuery: string, page: number): Prom
       addRecipeNutrition: true,
       fillIngredients: true,
       sortDirection: 'desc',
-    });
+    }, validateSpoonacularResponse);
 
     const rows = Array.isArray(searchResponse.results) ? searchResponse.results : [];
     const totalResults =
@@ -513,18 +515,21 @@ async function searchByRecipeQueryUncached(rawQuery: string, page: number): Prom
   }
 }
 
-async function fetchRecipeByIdUncached(id: number): Promise<Recipe | null> {
+async function fetchRecipeByIdUncached(id: number, source?: RecipeSource): Promise<Recipe | null> {
   const key = getApiKey();
 
-  // No API key: use TheMealDB
-  if (!key) {
+  // No API key, or the recipe is known to come from TheMealDB (for example a search that fell back
+  // to it): ids are not shared between the two APIs, so asking Spoonacular would open the wrong dish.
+  if (!key || source === 'mealdb') {
     return fetchMealDBById(id);
   }
 
   try {
-    const payload = await fetchWithRetry(`/${id}/information`, {
-      includeNutrition: true,
-    });
+    const payload = await fetchWithRetry(
+      `/${id}/information`,
+      { includeNutrition: true },
+      validateSpoonacularRecipe,
+    );
     return mapSpoonacularRecipe(payload);
   } catch (error) {
     errorLogger.captureAPIError('spoonacular', error as Error, 3);
@@ -546,11 +551,16 @@ export async function searchByRecipeQuery(rawQuery: string, page: number): Promi
   return result;
 }
 
-/** Fetch a recipe; falls back to the offline cache when the network fails. */
-export async function fetchRecipeById(id: number): Promise<Recipe | null> {
+/**
+ * Fetch a recipe; falls back to the offline cache when the network fails.
+ * Pass the recipe's source when known so the id is looked up in the right API.
+ */
+export async function fetchRecipeById(id: number, source?: RecipeSource): Promise<Recipe | null> {
+  if (!Number.isFinite(id)) return null;
+
   let recipe: Recipe | null = null;
   try {
-    recipe = await fetchRecipeByIdUncached(id);
+    recipe = await fetchRecipeByIdUncached(id, source);
   } catch {
     recipe = null;
   }
@@ -561,6 +571,24 @@ export async function fetchRecipeById(id: number): Promise<Recipe | null> {
   }
 
   return getCachedRecipe(id);
+}
+
+/** A random recipe for "Surprise me". Uses TheMealDB, which is free and needs no key. */
+export async function fetchRandomRecipe(): Promise<Recipe | null> {
+  try {
+    const response = await fetch(`${MEALDB_BASE}/random.php`);
+    if (!response.ok) throw new Error(`MEALDB_${response.status}`);
+    const data = await response.json();
+    const meal = Array.isArray(data?.meals) ? data.meals[0] : null;
+    if (!meal) return null;
+
+    const recipe = mapMealToRecipe(meal);
+    void cacheRecipes([recipe]);
+    return recipe;
+  } catch (error) {
+    errorLogger.captureAPIError('mealdb', error as Error, 1);
+    return null;
+  }
 }
 
 export const __testables = {

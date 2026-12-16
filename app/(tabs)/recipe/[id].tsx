@@ -1,5 +1,6 @@
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { router, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
@@ -16,10 +17,11 @@ import { useToast } from '@/components/toast';
 import { palette, radius, shadow, spacing } from '@/constants/theme';
 import { useQuickBite } from '@/context/quickbite-context';
 import { fetchRecipeById } from '@/lib/recipe-api';
+import { normalizeIngredientName } from '@/lib/shopping';
 import type { Recipe } from '@/types/recipe';
 
 export default function RecipeDetailScreen() {
-  const params = useLocalSearchParams<{ id?: string }>();
+  const params = useLocalSearchParams<{ id?: string; source?: string }>();
   const {
     addItemsToShoppingList,
     hasRecipeIngredients,
@@ -31,16 +33,20 @@ export default function RecipeDetailScreen() {
   } = useQuickBite();
   const { showToast } = useToast();
   const id = Number(params.id);
+  const source = params.source === 'mealdb' ? 'mealdb' : undefined;
 
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [loading, setLoading] = useState(true);
+  // Cook mode: steps the cook has tapped as done. Reset whenever a different recipe opens.
+  const [doneSteps, setDoneSteps] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
     let mounted = true;
     setLoading(true);
+    setDoneSteps(new Set());
 
     async function loadRecipe() {
-      const response = await fetchRecipeById(id);
+      const response = await fetchRecipeById(id, source);
       if (mounted) {
         setRecipe(response);
         setLoading(false);
@@ -52,7 +58,7 @@ export default function RecipeDetailScreen() {
     return () => {
       mounted = false;
     };
-  }, [id]);
+  }, [id, source]);
 
   if (loading) {
     return (
@@ -83,12 +89,23 @@ export default function RecipeDetailScreen() {
   const ingredientsAdded = hasRecipeIngredients(recipe.id, recipe.ingredients);
 
   const getIngredientShoppingItem = (ingredient: string) => {
-    const normalizedIngredient = ingredient.trim().toLowerCase();
+    const normalizedIngredient = normalizeIngredientName(ingredient);
 
     return shoppingItems.find(
-      (item) =>
-        item.recipeId === recipe.id && item.name.trim().toLowerCase() === normalizedIngredient,
+      (item) => item.recipeId === recipe.id && normalizeIngredientName(item.name) === normalizedIngredient,
     );
+  };
+
+  const toggleStep = (index: number) => {
+    setDoneSteps((current) => {
+      const next = new Set(current);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
   };
 
   const nutrition = recipe.nutrition;
@@ -149,7 +166,7 @@ export default function RecipeDetailScreen() {
               }
 
               // Add the whole ingredient set so the shopping list can be populated quickly.
-              addItemsToShoppingList(recipe.ingredients, recipe.id, recipe.title, recipe.image);
+              addItemsToShoppingList(recipe.ingredients, recipe);
               showToast(`Added ${recipe.ingredients.length} ingredients to your list`);
             }}>
             <FontAwesome
@@ -200,7 +217,7 @@ export default function RecipeDetailScreen() {
                         return;
                       }
 
-                      addItemsToShoppingList([ingredient], recipe.id, recipe.title, recipe.image);
+                      addItemsToShoppingList([ingredient], recipe);
                     }}>
                     <FontAwesome
                       name={isAdded ? 'check' : 'plus'}
@@ -217,20 +234,57 @@ export default function RecipeDetailScreen() {
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Method</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Method</Text>
+              {recipe.steps.length > 0 ? (
+                <Text style={styles.sectionMeta}>
+                  {doneSteps.size === recipe.steps.length
+                    ? 'All done. Enjoy!'
+                    : `${doneSteps.size} of ${recipe.steps.length} done`}
+                </Text>
+              ) : null}
+            </View>
             {recipe.steps.length === 0 ? (
               <Text style={styles.hint}>No steps available for this recipe.</Text>
             ) : (
-              recipe.steps.map((step, index) => (
-                <View style={styles.stepRow} key={`${index + 1}-${step.slice(0, 20)}`}>
-                  <View style={styles.stepBadge}>
-                    <Text style={styles.stepBadgeText}>{index + 1}</Text>
-                  </View>
-                  <Text style={styles.stepText}>{step}</Text>
-                </View>
-              ))
+              <>
+                <Text style={styles.hint}>Tap a step when you finish it to keep your place.</Text>
+                {recipe.steps.map((step, index) => {
+                  const done = doneSteps.has(index);
+                  return (
+                    <Pressable
+                      style={styles.stepRow}
+                      key={`${index + 1}-${step.slice(0, 20)}`}
+                      onPress={() => toggleStep(index)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: done }}
+                      accessibilityLabel={`Step ${index + 1}: ${step}`}>
+                      <View style={[styles.stepBadge, done && styles.stepBadgeDone]}>
+                        {done ? (
+                          <FontAwesome name="check" size={12} color="#fff" />
+                        ) : (
+                          <Text style={styles.stepBadgeText}>{index + 1}</Text>
+                        )}
+                      </View>
+                      <Text style={[styles.stepText, done && styles.stepTextDone]}>{step}</Text>
+                    </Pressable>
+                  );
+                })}
+              </>
             )}
           </View>
+
+          {recipe.sourceUrl ? (
+            <Pressable
+              style={styles.sourceLink}
+              accessibilityRole="link"
+              onPress={() => {
+                void WebBrowser.openBrowserAsync(recipe.sourceUrl as string);
+              }}>
+              <FontAwesome name="external-link" size={14} color={palette.tomatoDark} />
+              <Text style={styles.sourceLinkText}>View the original recipe</Text>
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -310,6 +364,8 @@ const styles = StyleSheet.create({
     ...shadow,
   },
   sectionTitle: { color: palette.ink, fontSize: 18, fontWeight: '900' },
+  sectionHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+  sectionMeta: { color: palette.sage, fontSize: 13, fontWeight: '800' },
   hint: { color: palette.cocoaFaded, fontSize: 13, fontStyle: 'italic' },
   tiles: { flexDirection: 'row', gap: 8 },
   tile: {
@@ -354,5 +410,15 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   stepBadgeText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  stepBadgeDone: { backgroundColor: palette.sage },
   stepText: { flex: 1, color: palette.cocoa, fontSize: 14, lineHeight: 21 },
+  stepTextDone: { color: palette.cocoaFaded, textDecorationLine: 'line-through' },
+  sourceLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: spacing.sm,
+  },
+  sourceLinkText: { color: palette.tomatoDark, fontSize: 14, fontWeight: '800' },
 });

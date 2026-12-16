@@ -9,9 +9,12 @@ Run it locally:
 
 ## What it does
 
-- Search by ingredients or by recipe name.
-- Open a recipe to see the ingredients, steps, and cooking time.
+- Search by ingredients or by recipe name. Tap pantry staples to build an ingredient search quickly.
+- Repeat a recent search with one tap, or use "Surprise me" to open a random recipe.
+- Open a recipe to see the ingredients, steps, cooking time, and a link to the original source.
+- Tap steps as you cook to keep your place.
 - Add every ingredient from a recipe to the shopping list, or remove them later.
+- Share the shopping list (or copy it on desktop browsers).
 - Save recipes to the current account.
 - Keep separate shopping lists and saved recipes for each account.
 

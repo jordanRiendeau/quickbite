@@ -4,6 +4,7 @@ import { Image, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput
 
 import { palette, spacing } from '@/constants/theme';
 import { useQuickBite } from '@/context/quickbite-context';
+import { recipeHref } from '@/lib/routes';
 
 export default function AccountScreen() {
   const {
@@ -101,7 +102,7 @@ export default function AccountScreen() {
                     <View style={styles.savedActions}>
                       <Pressable
                         style={styles.savedActionButton}
-                        onPress={() => router.push(`/recipe/${recipe.id}`)}>
+                        onPress={() => router.push(recipeHref(recipe.id, recipe.source))}>
                         <Text style={styles.savedActionText}>Open</Text>
                       </Pressable>
                       <Pressable
