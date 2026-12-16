@@ -1,4 +1,4 @@
-import { __testables } from '@/lib/recipe-api';
+import { __testables, fetchRecipeById } from '@/lib/recipe-api';
 
 describe('Recipe API Mappers', () => {
   test('maps Spoonacular payload with cuisine and nutrition', () => {
@@ -88,7 +88,43 @@ describe('Recipe API Mappers', () => {
     expect(recipe.cuisine).toBe('Turkish');
     expect(recipe.nutrition?.isEstimated).toBe(true);
     expect(recipe.ingredients).toEqual(['1 cup Lentils', '1 Onion', '1 Carrot']);
-    expect(recipe.steps).toEqual(['Boil broth', 'Add lentils', 'Simmer until tender']);
+    expect(recipe.steps).toEqual(['Boil broth.', 'Add lentils.', 'Simmer until tender.']);
+    expect(recipe.source).toBe('mealdb');
     expect(recipe.sourceUrl).toBe('https://example.com/corba');
+  });
+});
+
+describe('fetchRecipeById', () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.EXPO_PUBLIC_SPOONACULAR_API_KEY;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    process.env.EXPO_PUBLIC_SPOONACULAR_API_KEY = originalKey;
+  });
+
+  test('looks up TheMealDB recipes in TheMealDB even when a Spoonacular key is set', async () => {
+    process.env.EXPO_PUBLIC_SPOONACULAR_API_KEY = 'test-key';
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        meals: [{ idMeal: '52977', strMeal: 'Corba', strInstructions: 'Boil broth.', strIngredient1: 'Lentils' }],
+      }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const recipe = await fetchRecipeById(52977, 'mealdb');
+
+    expect(recipe?.title).toBe('Corba');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain('themealdb.com/api/json/v1/1/lookup.php?i=52977');
+  });
+
+  test('returns null for an invalid id without calling the network', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    expect(await fetchRecipeById(Number('abc'))).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

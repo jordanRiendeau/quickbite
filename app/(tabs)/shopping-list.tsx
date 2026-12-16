@@ -1,19 +1,24 @@
 import FontAwesome from '@expo/vector-icons/FontAwesome';
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Image,
     Pressable,
     SafeAreaView,
     ScrollView,
+    Platform,
+    Share,
     StyleSheet,
     Text,
     TextInput,
     View,
 } from 'react-native';
 
+import { useToast } from '@/components/toast';
 import { palette, spacing } from '@/constants/theme';
 import { useQuickBite } from '@/context/quickbite-context';
+import { recipeHref } from '@/lib/routes';
+import { formatShoppingList } from '@/lib/shopping';
 
 export default function ShoppingListScreen() {
   const router = useRouter();
@@ -27,8 +32,48 @@ export default function ShoppingListScreen() {
     toggleShoppingItem,
   } = useQuickBite();
 
+  const { showToast } = useToast();
   const [manualItem, setManualItem] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+    },
+    [],
+  );
+
+  const addManualItem = () => {
+    const name = manualItem.trim();
+    if (!name) {
+      return;
+    }
+    addItemsToShoppingList([name]);
+    setManualItem('');
+  };
+
+  const shareList = async () => {
+    const text = formatShoppingList(shoppingItems);
+    try {
+      // The Web Share API is missing on most desktop browsers; copy to the clipboard there instead.
+      if (Platform.OS === 'web') {
+        const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+        if (nav?.share) {
+          await nav.share({ text });
+          return;
+        }
+        if (nav?.clipboard) {
+          await nav.clipboard.writeText(text);
+          showToast('Shopping list copied');
+          return;
+        }
+      }
+      await Share.share({ message: text });
+    } catch {
+      // Dismissing the share sheet rejects on some platforms; nothing to report.
+    }
+  };
 
   const checkedCount = shoppingItems.filter((item) => item.checked).length;
 
@@ -55,7 +100,19 @@ export default function ShoppingListScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>Shopping List</Text>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>Shopping List</Text>
+          {shoppingItems.length > 0 ? (
+            <Pressable
+              style={styles.shareButton}
+              onPress={shareList}
+              accessibilityRole="button"
+              accessibilityLabel="Share shopping list">
+              <FontAwesome name="share-square-o" size={15} color={palette.tomatoDark} />
+              <Text style={styles.shareText}>Share</Text>
+            </Pressable>
+          ) : null}
+        </View>
         <Text style={styles.subtitle}>Saved for account: {activeAccount.displayName}</Text>
 
         <View style={styles.addCard}>
@@ -68,16 +125,11 @@ export default function ShoppingListScreen() {
               placeholder="milk"
               placeholderTextColor={palette.cocoaFaded}
               autoCapitalize="none"
+              returnKeyType="done"
+              onSubmitEditing={addManualItem}
+              accessibilityLabel="Item to add"
             />
-            <Pressable
-              style={styles.addButton}
-              onPress={() => {
-                if (!manualItem.trim()) {
-                  return;
-                }
-                addItemsToShoppingList([manualItem.trim()]);
-                setManualItem('');
-              }}>
+            <Pressable style={styles.addButton} onPress={addManualItem} accessibilityRole="button">
               <Text style={styles.addButtonText}>Add</Text>
             </Pressable>
           </View>
@@ -98,7 +150,8 @@ export default function ShoppingListScreen() {
                   setConfirmClear(false);
                 } else {
                   setConfirmClear(true);
-                  setTimeout(() => setConfirmClear(false), 3000);
+                  if (confirmTimer.current) clearTimeout(confirmTimer.current);
+                  confirmTimer.current = setTimeout(() => setConfirmClear(false), 3000);
                 }
               }}>
               <Text style={styles.clearAllText}>
@@ -123,7 +176,7 @@ export default function ShoppingListScreen() {
                   {firstItem.recipeImage && (
                     <Pressable
                       style={styles.recipeHeader}
-                      onPress={() => router.push(`/recipe/${recipeId}`)}
+                      onPress={() => router.push(recipeHref(firstItem.recipeId as number, firstItem.recipeSource))}
                     >
                       <Image
                         source={{ uri: firstItem.recipeImage }}
@@ -157,7 +210,7 @@ export default function ShoppingListScreen() {
                               >
                                 {item.name}
                               </Text>
-                              {item.recipeName ? (
+                              {item.recipeName && !firstItem.recipeImage ? (
                                 <Text style={styles.recipeTag}>From {item.recipeName}</Text>
                               ) : null}
                             </View>
@@ -228,10 +281,29 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xl,
     gap: spacing.sm,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   title: {
     color: palette.cocoa,
     fontSize: 28,
     fontWeight: '900',
+  },
+  shareButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: palette.tomatoSoft,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  shareText: {
+    color: palette.tomatoDark,
+    fontSize: 13,
+    fontWeight: '800',
   },
   subtitle: {
     color: palette.cocoaFaded,
